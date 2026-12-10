@@ -409,11 +409,25 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     p.made.get()?.as_ref()
 }
 
-/// `LARP_WAIT_PIPELINES=1` forces synchronous waits even on depth-tested world
-/// geometry and shadow PSOs (useful for deterministic benchmarks or debugging).
+/// A base geometry pipeline has no drawable fallback. Wait on first use so that
+/// its color draw is recorded alongside the depth and shadow passes. Setting
+/// LARP_WAIT_PIPELINES=0 opts back into dropping draws during compilation.
 fn wait_all_graphics() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_WAIT_PIPELINES").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| wait_for_base_geometry(std::env::var_os("LARP_WAIT_PIPELINES").as_deref()))
+}
+
+fn wait_for_base_geometry(setting: Option<&std::ffi::OsStr>) -> bool {
+    setting != Some(std::ffi::OsStr::new("0"))
+}
+
+#[cfg(test)]
+#[test]
+fn base_geometry_waits_unless_drops_are_requested() {
+    use std::ffi::OsStr;
+    assert!(wait_for_base_geometry(None));
+    assert!(wait_for_base_geometry(Some(OsStr::new("1"))));
+    assert!(!wait_for_base_geometry(Some(OsStr::new("0"))));
 }
 
 /// `LARP_QUAD_VARIANT_WAIT=1` restores synchronous waiting on non-lasting quad

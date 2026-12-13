@@ -1,10 +1,9 @@
-// Exercise the replacement's decoded bounds guard on a synthetic fog dispatch.
+// From larpcity/larp PR #2998 (GPL-3.0-or-later).
 use larp_shader::gfx10::{self, Fields, Operand};
 
 const GUARD: &[u32] = include!("../src/emit/by_hash/fog_tile_guard.rs");
 
 fn bounds_compares() -> [(usize, usize); 2] {
-    // Stand in for the append and early-exit paths with distinct s_endpgms.
     let end = 0x7b4 - 0x750;
     let mut code = vec![0xbf81_0000_u32; end / 4 + 1];
     code[..GUARD.len()].copy_from_slice(GUARD);
@@ -37,8 +36,6 @@ fn bounds_compares() -> [(usize, usize); 2] {
     })
 }
 
-// An empty EXEC branches around the append. Partial groups fall through
-// with the surviving lanes still active.
 fn append_lanes(
     compares: [(usize, usize); 2],
     size: [u32; 2],
@@ -60,12 +57,10 @@ fn partial_fog_groups_only_reserve_visible_tiles() {
     for width in SIZES {
         for height in SIZES {
             let size = [width, height];
-            // Move a synthetic straight class boundary past each edge of the grid.
             for axis in 0..2 {
                 let n = size[axis];
                 for split in [0, 1, 2, n.saturating_sub(1), n, n + 1] {
                     let mut lists = [Vec::new(), Vec::new()];
-                    // Include one wholly padded group on each axis to hit the early exit.
                     for y in (0..height + 2).step_by(2) {
                         for x in (0..width + 2).step_by(2) {
                             let tiles = [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
@@ -105,8 +100,6 @@ fn partial_fog_groups_only_reserve_visible_tiles() {
 fn fog_guard_checks_unsigned_coordinates_before_append() {
     let compares = bounds_compares();
     for axis in 0..2 {
-        // -1 and INT_MIN as register bits. A high coordinate on one axis
-        // must not alias a visible tile via packing or slot arithmetic.
         let tiles_at = |values: [u32; 4]| {
             values.map(|value| {
                 let mut tile = [0, 0];
@@ -123,9 +116,6 @@ fn fog_guard_checks_unsigned_coordinates_before_append() {
             Some([true, false, false, false])
         );
 
-        // Predicate-only limits, independent of supported texture extents.
-        // Exercise both sides of the unsigned sign bit and the largest
-        // representable bound without allocating a grid or adding one to MAX.
         for (bound, coords, expected) in [
             (0, [0, 1, 1 << 31, u32::MAX], None),
             (
@@ -148,8 +138,6 @@ fn fog_guard_checks_unsigned_coordinates_before_append() {
 
 #[test]
 fn largest_fog_grid_keeps_both_lists_addressable() {
-    // D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, in texels. The reconstruction
-    // dispatch processes 8x8 texels per tile.
     const D3D12_TEXTURE_AXIS: u32 = 16_384;
     let axis = D3D12_TEXTURE_AXIS.div_ceil(8);
     let last = axis - 1;
@@ -159,19 +147,13 @@ fn largest_fog_grid_keeps_both_lists_addressable() {
         Some([true, false, false, false])
     );
 
-    // The shader has a signed 32-bit stride and adds the list-local index
-    // to either zero or that stride. Check the last possible entry.
     let axis = i32::try_from(axis).unwrap();
     let stride = axis.checked_mul(axis).unwrap();
     assert_eq!(stride, 4_194_304);
     assert_eq!(stride.checked_add(stride - 1), Some(8_388_607));
 }
 
-/// The early exits jump from 0x708 and 0x758 to 0x7b4: a wave of only padding lanes skips that
-/// stretch, so it must hold no `s_barrier` (the group's other waves would wait at it for good).
-/// The program (022eb4531da1421b CS_GenerateRayCoords) is not in the repository: checked when
-/// `LARP_CREATED_SHADERS` names a local `created-shaders.bin` (larp's own copy of the
-/// containers the title created, in its cache's `pipelines` folder) that has it.
+/// Runs only with `LARP_CREATED_SHADERS` set to a local `created-shaders.bin`.
 #[test]
 fn fog_early_exits_skip_no_barrier() {
     const LEN: usize = 2240;
@@ -208,7 +190,6 @@ fn fog_early_exits_skip_no_barrier() {
         eprintln!("{:#05x} {}", i.offset, i.text(false));
     }
     assert!(ins.iter().filter(skipped).all(|i| !i.name().is_some_and(|n| n.contains("barrier"))));
-    // And by the words: s_barrier is SOPP opcode 0x0a.
     assert!(code[0x708..0x7b4].chunks(4).all(|w| u32::from_le_bytes(w.try_into().unwrap()) >> 16 != 0xbf8a));
     assert!(GUARD.iter().all(|w| w >> 16 != 0xbf8a));
 }
